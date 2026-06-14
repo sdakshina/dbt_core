@@ -75,6 +75,7 @@
                 VALUES (source.{{ col_names | join(', source.') }});
         {% endset %}
                 {{log("create_task_sql:" ~create_task_sql,info=true)}}
-        -- {% do run_query(create_task_sql) %}--
+                {#% do run_query(create_task_sql) %#}
+
     {%endfor%}
 {% endmacro %}
