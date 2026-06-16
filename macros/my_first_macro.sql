@@ -1,4 +1,4 @@
-{% macro my_first_macro(target_schema,source_schema) %}
+{% macro my_first_macro(target_schema,source_schema,warehouse_name,schedule_minutes,pk_column,target_table) %}
     
     -- {# 1. Ensure this only runs during execution, not parsing #}
     {% if not execute %}
@@ -47,7 +47,7 @@
             ON TABLE {{ target.database }}.{{ source_schema }}.{{ table_name }};
         {% endset %}
         {{log("create_stream_sql:" ~ create_stream_sql,info=true)}}
-        -- {% do run_query(create_stream_sql) %}--
+        {% do run_query(create_stream_sql) %}--
 
 
         -- {# --- STEP 4 & 5: CREATE TASK WITH DYNAMIC MERGE --- #}
@@ -58,24 +58,30 @@
             SCHEDULE = '{{ schedule_minutes }} MINUTE'
             WHEN SYSTEM$STREAM_HAS_DATA('{{ target.database }}.{{ target_schema }}.{{ stream_name }}')
             AS
-            MERGE INTO {{ target.database }}.{{ target_schema }}.{{ table_name }} target
+            MERGE INTO {{ target.database }}.{{ target_schema }}.{{ target_table }} target
             USING {{ target.database }}.{{ target_schema }}.{{ stream_name }} source
             ON target.{{ pk_column }} = source.{{ pk_column }}
             
             -- Handle Updates (where row existed before and was updated)
             WHEN MATCHED AND source.METADATA$ACTION = 'INSERT' AND source.METADATA$ISUPDATE = TRUE THEN
-                UPDATE SET
-                {% for col in col_names if col != pk_column %}
+                UPDATE SET update_timestamp=current_timestamp(),
+                {% for col in col_names if col|lower != pk_column %}
+                {{log("Processing column: " ~ pk_column ~ col|lower, info=true)}}
                     target.{{ col }} = source.{{ col }}{% if not loop.last %}, {% endif %}
                 {% endfor %}
-            
-            -- Handle Inserts (brand new rows)
-            WHEN NOT MATCHED AND source.METADATA$ACTION = 'INSERT' THEN
-                INSERT ({{ col_names | join(', ') }})
-                VALUES (source.{{ col_names | join(', source.') }});
+              
         {% endset %}
                 {{log("create_task_sql:" ~create_task_sql,info=true)}}
-                {#% do run_query(create_task_sql) %#}
+                {% do run_query(create_task_sql) %}
+
+         {# --- STEP 6: RESUME THE TASK --- #}
+        {# Snowflake tasks are created in a suspended state, so we must resume it #}
+        {% set resume_task_sql %}
+            ALTER TASK {{ target.database }}.{{ target_schema }}.{{ task_name }} RESUME;
+        {% endset %}
+        {% do run_query(resume_task_sql) %}
+
+        {{ log("✔ Deployed Stream, Task, and Merge for " ~ table_name, info=True) }}
 
     {%endfor%}
 {% endmacro %}
