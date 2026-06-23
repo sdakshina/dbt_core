@@ -1,7 +1,7 @@
 version: 2
 
 sources:
-  - name: dev
+  - name: DEV
     description: 'this is the db using to move from src'
     database: dev
     schema: dbo
